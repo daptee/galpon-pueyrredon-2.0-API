@@ -361,6 +361,8 @@ Route::group([
 ], function () {
     Route::get('/', [EventController::class, 'index'])->middleware('admin');
     Route::get('/export-events-by-date', [EventController::class, 'exportEvents'])->middleware('admin');
+    Route::get('/export-json', [EventController::class, 'exportJson'])->middleware('admin');
+    Route::get('/{id}/export-json', [EventController::class, 'exportJsonById'])->middleware('admin');
     Route::get('/{id}', [EventController::class, 'show'])->middleware('admin');
 });
 

@@ -46,7 +46,7 @@ class Budget extends Model
 
     public function audith()
     {
-        return $this->hasMany(BudgetAudith::class);
+        return $this->hasMany(BudgetAudith::class, 'id_budget');
     }
 
     public function client()
@@ -82,6 +82,11 @@ class Budget extends Model
     public function payments()
     {
         return $this->hasMany(Payment::class, 'id_budget');
+    }
+
+    public function productUseStock()
+    {
+        return $this->hasMany(ProductUseStock::class, 'id_budget');
     }
 
     public function parent()
