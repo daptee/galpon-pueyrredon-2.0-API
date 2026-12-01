@@ -190,4 +190,212 @@ class EventController extends Controller
         }
     }
 
+    /**
+     * Descarga un archivo .json con TODA la información de un evento
+     * (presupuesto aprobado): cliente, lugar, transporte, ficha de entrega,
+     * ficha logística, productos (con combos, atributos, línea, tipo, etc.),
+     * reservas de stock, pagos e historial. Pensado para subirlo a Claude en
+     * lugar de sacarle fotos a la ficha de entrega en papel.
+     */
+    public function exportJsonById(Request $request, $id)
+    {
+        try {
+            $events = $this->eventsForJsonExport()->where('id', $id)->get();
+
+            if ($events->isEmpty()) {
+                return ApiResponse::create('Evento no encontrado', 404, ['error' => 'Evento no encontrado'], [
+                    'request' => $request,
+                    'module' => 'event',
+                    'endpoint' => 'Exportar evento a JSON',
+                ]);
+            }
+
+            return $this->jsonDownload($events, 'evento_' . $id . '_' . now()->format('Ymd_His') . '.json');
+        } catch (\Exception $e) {
+            return ApiResponse::create('Error al exportar el evento', 500, ['error' => $e->getMessage()], [
+                'request' => $request,
+                'module' => 'event',
+                'endpoint' => 'Exportar evento a JSON',
+            ]);
+        }
+    }
+
+    /**
+     * Igual que exportJsonById pero para varios eventos en un único archivo.
+     * Acepta `ids` (array o lista separada por comas: ?ids=12,15,20) o un
+     * rango `start_date` + `end_date` (sobre la fecha del evento).
+     */
+    public function exportJson(Request $request)
+    {
+        try {
+            $ids = $request->query('ids');
+            if (is_string($ids)) {
+                $ids = explode(',', $ids);
+            }
+            $ids = collect($ids ?? [])->map(fn ($v) => (int) trim($v))->filter()->unique()->values();
+
+            $startDate = $request->query('start_date');
+            $endDate = $request->query('end_date');
+
+            if ($ids->isEmpty() && (!$startDate || !$endDate)) {
+                return ApiResponse::create('Parámetros inválidos', 400, ['error' => 'Debe enviar ids o un rango start_date / end_date'], [
+                    'request' => $request,
+                    'module' => 'event',
+                    'endpoint' => 'Exportar eventos a JSON',
+                ]);
+            }
+
+            $query = $this->eventsForJsonExport();
+            if ($ids->isNotEmpty()) {
+                $query->whereIn('id', $ids);
+            } else {
+                $query->whereDate('date_event', '>=', $startDate)
+                    ->whereDate('date_event', '<=', $endDate);
+            }
+
+            $events = $query->orderBy('date_event')->get();
+
+            if ($events->isEmpty()) {
+                return ApiResponse::create('No se encontraron eventos', 404, ['error' => 'No se encontraron eventos con los filtros indicados'], [
+                    'request' => $request,
+                    'module' => 'event',
+                    'endpoint' => 'Exportar eventos a JSON',
+                ]);
+            }
+
+            return $this->jsonDownload($events, 'eventos_' . now()->format('Ymd_His') . '.json');
+        } catch (\Exception $e) {
+            return ApiResponse::create('Error al exportar eventos', 500, ['error' => $e->getMessage()], [
+                'request' => $request,
+                'module' => 'event',
+                'endpoint' => 'Exportar eventos a JSON',
+            ]);
+        }
+    }
+
+    /**
+     * Query base de eventos (presupuestos aprobados) con todas las
+     * relaciones necesarias para el export, cargadas de una vez.
+     * De usuarios solo se traen columnas seguras (el modelo User no oculta
+     * el password).
+     */
+    private function eventsForJsonExport()
+    {
+        $safeUser = fn ($q) => $q->select('id', 'user', 'name', 'lastname', 'email');
+
+        return Budget::with([
+            'budgetStatus',
+            'client.clientType',
+            'client.clientClass',
+            'client.contacts',
+            'place.placeType',
+            'place.province',
+            'place.locality',
+            'place.placeCollectionType',
+            'place.placeArea',
+            'place.tolls',
+            'transportation',
+            'clientPlaceTransportPrice',
+            'clientPlaceTransportPriceItem',
+            'budgetDeliveryData.eventType',
+            'budgetDeliveryData.locality',
+            'logisticsSheet',
+            'budgetProducts.product.productLine',
+            'budgetProducts.product.productType',
+            'budgetProducts.product.productFurniture',
+            'budgetProducts.product.productStatus',
+            'budgetProducts.product.productStock',
+            'budgetProducts.product.attributeValues',
+            'budgetProducts.product.mainImage',
+            'budgetProducts.product.comboItems.product',
+            'productUseStock.product',
+            'payments.paymentType',
+            'payments.paymentMethod',
+            'payments.paymentStatus',
+            'payments.user' => $safeUser,
+            'payments.statusHistory.paymentStatus',
+            'payments.statusHistory.user' => $safeUser,
+            'audith.user' => $safeUser,
+        ])->where('id_budget_status', 3);
+    }
+
+    private function jsonDownload($events, string $fileName)
+    {
+        $payload = [
+            'descripcion' => 'Exportación completa de eventos (presupuestos aprobados) de Galpón Pueyrredón. '
+                . 'Cada evento incluye: datos generales y montos, cliente, lugar, transporte, ficha de entrega, '
+                . 'ficha logística, productos (con combos y atributos), reservas de stock, pagos e historial.',
+            'generado_el' => now()->format('Y-m-d H:i:s'),
+            'cantidad_eventos' => $events->count(),
+            'eventos' => $events->map(fn (Budget $budget) => $this->buildEventExport($budget))->values(),
+        ];
+
+        $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+
+        return response($json, 200, [
+            'Content-Type' => 'application/json; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $fileName . '"',
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        ]);
+    }
+
+    private function buildEventExport(Budget $budget): array
+    {
+        $paidAmount = (float) $budget->payments->where('id_payment_status', 1)->sum('amount');
+        $total = (float) $budget->total;
+
+        $logisticsSheet = null;
+        if ($budget->logisticsSheet) {
+            $sheet = $budget->logisticsSheet;
+            $sheet->setRelation('budget', $budget);
+            $fileUrl = fn ($path) => $path ? asset($path) : null;
+
+            $logisticsSheet = array_merge($sheet->toPresentedArray(), [
+                'public_url' => LogisticsSheetController::publicUrl($sheet),
+                'insurance_document_url' => $fileUrl($sheet->insurance_document_path),
+                'assembly_plan_url' => $fileUrl($sheet->assembly_plan_path),
+                'insurance_additional_documents_urls' => collect($sheet->insurance_additional_documents ?? [])
+                    ->map(fn ($doc) => is_array($doc) ? array_merge($doc, ['url' => $fileUrl($doc['path'] ?? null)]) : $fileUrl($doc))
+                    ->values(),
+            ]);
+            unset($logisticsSheet['budget']);
+        }
+
+        $products = $budget->budgetProducts->map(function ($item) {
+            $line = $item->toArray();
+            $line['line_total'] = round((float) $item->price * (float) $item->quantity, 2);
+            return $line;
+        })->values();
+
+        return [
+            'evento' => $budget->only([
+                'id', 'id_budget', 'version_number', 'date_event', 'time_event', 'days', 'quoted_days',
+                'client_name', 'client_mail', 'client_phone', 'observations', 'volume',
+                'products_has_stock', 'products_has_prices', 'created_at', 'updated_at',
+            ]) + ['estado' => $budget->budgetStatus],
+            'montos' => $budget->only([
+                'total_price_products', 'client_bonification', 'client_bonification_edited', 'total_bonification',
+                'transportation_cost', 'transportation_cost_edited', 'subtotal', 'iva', 'total',
+            ]),
+            'resumen_pagos' => [
+                'total' => $total,
+                'pagado' => round($paidAmount, 2),
+                'saldo_pendiente' => round($total - $paidAmount, 2),
+            ],
+            'cliente' => $budget->client,
+            'lugar' => $budget->place,
+            'transporte' => $budget->transportation,
+            'tarifa_transporte_cliente_lugar' => [
+                'tarifa' => $budget->clientPlaceTransportPrice,
+                'item' => $budget->clientPlaceTransportPriceItem,
+            ],
+            'ficha_de_entrega' => $budget->budgetDeliveryData,
+            'ficha_logistica' => $logisticsSheet,
+            'productos' => $products,
+            'reservas_de_stock' => $budget->productUseStock,
+            'pagos' => $budget->payments,
+            'historial' => $budget->audith,
+        ];
+    }
+
 }
