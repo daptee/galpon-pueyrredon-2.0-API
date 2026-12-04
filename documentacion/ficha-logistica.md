@@ -91,7 +91,9 @@ autenticación. Devuelve:
   ese caso el frontend debería mostrar el formulario deshabilitado.
 - `budget`: datos de solo lectura del presupuesto (`client_name`,
   `date_event`, `time_event`, `address` — la dirección del lugar del evento,
-  sacada del `place` del presupuesto —, `pdf_url` con el link al PDF del
+  sacada del `place` del presupuesto —, `observations` — las observaciones
+  del presupuesto, de solo lectura (se editan desde el admin con
+  `PUT budgets/observations/{id}`) —, `pdf_url` con el link al PDF del
   presupuesto para que el cliente lo pueda ver/ratificar).
 - `event_types`: catálogo `[{id, name, status}]` para el combo de "Tipo de
   evento" (`status` es el estado del tipo de evento — mismo campo que en el

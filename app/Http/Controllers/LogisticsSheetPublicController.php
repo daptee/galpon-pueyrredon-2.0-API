@@ -111,6 +111,7 @@ class LogisticsSheetPublicController extends Controller
                     'date_event' => $budget->date_event,
                     'time_event' => $budget->time_event,
                     'address' => optional($budget->place)->address,
+                    'observations' => $budget->observations,
                     'pdf_url' => file_exists(public_path($budgetPdfPath)) ? asset($budgetPdfPath) : null,
                 ],
                 'event_types' => EventType::all(['id', 'name', 'status']),
