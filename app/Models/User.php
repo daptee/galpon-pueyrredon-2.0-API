@@ -26,7 +26,11 @@ class User extends Authenticatable implements JWTSubject
         'last_activity',
     ];
 
+    // password y remember_token nunca se serializan: el usuario viaja anidado en
+    // otras respuestas (pagos, presupuestos, etc.) donde no se llama a makeHidden.
     protected $hidden = [
+        'password',
+        'remember_token',
         'id_user_type',
         'id_client'
     ];
@@ -35,6 +39,7 @@ class User extends Authenticatable implements JWTSubject
         'permissions' => 'array',
         'is_internal' => 'boolean',
         'last_activity' => 'datetime',
+        'two_factor_enabled' => 'boolean',
     ];
 
     // Métodos requeridos por la interfaz JWTSubject

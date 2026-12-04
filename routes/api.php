@@ -11,6 +11,7 @@ use App\Http\Controllers\CacheController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventTypeController;
+use App\Http\Controllers\GlobalSearchController;
 use App\Http\Controllers\LocalityController;
 use App\Http\Controllers\LogisticsCapacityController;
 use App\Http\Controllers\LogisticsSheetController;
@@ -70,6 +71,7 @@ Route::group([
     Route::get('/{id}', [UserController::class, 'show'])->middleware('admin');
     Route::post('/', [UserController::class, 'store'])->middleware('admin');
     Route::put('/own', [UserController::class, 'updateOwn'])->middleware('admin');
+    Route::put('/own/two-factor', [UserController::class, 'updateTwoFactor'])->middleware('admin');
     Route::put('/disable/{id}', [UserController::class, 'disable'])->middleware('admin');
     Route::put('/disable-by-type/{id_user_type}', [UserController::class, 'disableByUserType'])->middleware('admin');
     Route::put('/enable/{id}', [UserController::class, 'enable'])->middleware('admin');
@@ -429,6 +431,15 @@ Route::group([
     Route::get('/', [PaymentController::class, 'index'])->middleware('admin');
     Route::post('/', [PaymentController::class, 'store'])->middleware('admin');
     Route::put('/update-status/{id}', [PaymentController::class, 'updateStatus'])->middleware('admin');
+});
+
+// Buscador global
+Route::group([
+    'middleware' => 'api',
+    'prefix' => 'search'
+], function () {
+    Route::get('/', [GlobalSearchController::class, 'search'])->middleware('admin');
+    Route::get('/modules', [GlobalSearchController::class, 'modules'])->middleware('admin');
 });
 
 // Backup

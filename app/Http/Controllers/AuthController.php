@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
 use Exception;
 use App\Http\Token\TokenService;
+use App\Services\VerificationCodeService;
 use Log;
 use Mail;
 use Str;
@@ -29,6 +30,7 @@ class AuthController extends Controller
             $request->validate([
                 'login' => 'required|string',
                 'password' => 'required|string',
+                'code' => 'nullable|string|max:10',
             ]);
 
             // Buscar por email o username (user)
@@ -53,6 +55,19 @@ class AuthController extends Controller
                 ]);
             }
 
+            // Verificación por código enviado al email (si el usuario la tiene activa).
+            // Primer llamado sin `code`: se envía el código y se responde
+            // requires_verification. Segundo llamado con `code`: se valida y sigue.
+            $challenge = VerificationCodeService::challenge(
+                $user,
+                VerificationCodeService::PURPOSE_LOGIN,
+                $request->input('code'),
+                ['request' => $request, 'module' => 'auth', 'endpoint' => 'Login']
+            );
+            if ($challenge) {
+                return $challenge;
+            }
+
             // Generar el token usando el servicio TokenService
             $token = $this->tokenService->generateToken($user);
 
@@ -66,7 +81,7 @@ class AuthController extends Controller
             ]);
 
         } catch (Exception $e) {
-            return ApiResponse::create('Error al iniciar sesión', 500, ['error' => $e->getMessage()], [
+            return ApiResponse::exception('Error al iniciar sesión', $e, [
                 'request' => $request,
                 'module' => 'auth',
                 'endpoint' => 'Login',
@@ -85,8 +100,6 @@ class AuthController extends Controller
 
     public function resetPassword(Request $request)
     {
-
-        Log::info("holaaaaaaaaaaaaaaaa");
         try {
             // Validar la entrada
             $request->validate([
@@ -126,7 +139,7 @@ class AuthController extends Controller
             ]);
 
         } catch (\Exception $e) {
-            return ApiResponse::create('Error al restablecer la contraseña', 500, ['error' => $e->getMessage()], [
+            return ApiResponse::exception('Error al restablecer la contraseña', $e, [
                 'request' => $request,
                 'module' => 'auth',
                 'endpoint' => 'resetPassword',
@@ -142,21 +155,31 @@ class AuthController extends Controller
                 'email' => 'required|email|exists:users,email',
                 'current_password' => 'required|string',
                 'new_password' => 'required|string|min:8|confirmed',
+                'code' => 'nullable|string|max:10',
             ]);
 
             // Obtener el usuario autenticado
             $user = User::where('email', $request->email)->first();
 
-            Log::info($user);
-
             // Verificar si la contraseña actual coincide
             if (!Hash::check($request->current_password, $user->password)) {
 
-                return ApiResponse::create('La contraseña actual es incorrecta', 500, [], [
+                return ApiResponse::create('La contraseña actual es incorrecta', 422, ['current_password' => ['La contraseña actual es incorrecta']], [
                     'request' => $request,
                     'module' => 'auth',
                     'endpoint' => 'changePassword',
                 ]);
+            }
+
+            // Acción sensible: pedir código si el usuario tiene la verificación activa
+            $challenge = VerificationCodeService::challenge(
+                $user,
+                VerificationCodeService::PURPOSE_SENSITIVE,
+                $request->input('code'),
+                ['request' => $request, 'module' => 'auth', 'endpoint' => 'changePassword']
+            );
+            if ($challenge) {
+                return $challenge;
             }
 
             $user->password = Hash::make($request->new_password);
@@ -170,7 +193,7 @@ class AuthController extends Controller
                 'endpoint' => 'changePassword',
             ]);
         } catch (\Exception $e) {
-            return ApiResponse::create('Error al actualizar la contraseña', 500, ['error' => $e->getMessage()], [
+            return ApiResponse::exception('Error al actualizar la contraseña', $e, [
                 'request' => $request,
                 'module' => 'auth',
                 'endpoint' => 'changePassword',
